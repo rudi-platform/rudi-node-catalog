@@ -35,7 +35,7 @@
   "dependencies": {
     "@aqmo.org/jwt-lib": "^1.1.15",
     "@aqmo.org/rudi_logger": "^1.1.7",
-    "@fastify/ajv-compiler": "^4.0.7",
+    "@fastify/ajv-compiler": "^4.0.8",
     "@fastify/compress": "^9.3.0",
     "@fastify/multipart": "^10.1.9",
     "axios": "^1.21.1",

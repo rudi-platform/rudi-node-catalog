@@ -11,7 +11,7 @@ import { API_EXTRAS } from '../../db/dbFields.js'
  * 'a' is at depth 1, 'b' and 'e' at depth 2, 'c', 'd' and 'f' at depth 3.
  * An array at the root is counted the same way: its elements are at depth 1.
  */
-export const EXTRAS_MAX_DEPTH = 3
+export const EXTRAS_MAX_DEPTH = 4
 
 /** Keys that would break MongoDB updates or allow prototype pollution */
 const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype']
