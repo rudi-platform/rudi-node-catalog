@@ -1011,7 +1011,7 @@ export const updateDbObject = async (objectType, updateData) => {
     const { ObjModel, idField } = getObjectAccesses(objectType)
     const rudiId = accessProperty(updateData, idField)
     const filter = { [idField]: rudiId }
-    const updateOpts = { new: true, runValidators: true }
+    const updateOpts = { returnDocument: 'after', runValidators: true }
 
     const populateOptions = getPopulateOptions(objectType)
     return isEmptyArray(populateOptions)
@@ -1075,7 +1075,7 @@ export const overwriteDbObject = async (objectType, updateData) => {
       // logD(mod, fun, `file_size after setNullForMissingLeaves: ${updateData.file_size}`)
     }
     const updateOpts = {
-      new: true, // returns the updated document
+      returnDocument: 'after', // returns the updated document
       upsert: true, // creates the document if it wasn't found
       runValidators: true, // ensures fields respect the metadata validators
     }

@@ -192,7 +192,7 @@ const MediaSchema = new mongoose.Schema(
 
 // MediaSchema.add({})
 
-MediaSchema.pre('save', function (next) {
+MediaSchema.pre('save', function () {
   const mod = 'MediaSchema'
   const fun = 'pre save hook'
   // logT(mod, fun)
@@ -233,11 +233,9 @@ MediaSchema.pre('save', function (next) {
         ? mediaDates[API_DATES_EDITED]
         : nowISO()
     if (!mediaDates[API_DATES_EDITED]) mediaDates[API_DATES_EDITED] = mediaDates[API_DATES_CREATED]
-
-    next()
   } catch (err) {
     logW(mod, fun, err)
-    next(err)
+    throw err
   }
 })
 
@@ -312,7 +310,7 @@ const FileSchema = new mongoose.Schema(
   commonSchemaOptions
 )
 
-FileSchema.pre('save', function (next) {
+FileSchema.pre('save', function () {
   const mod = 'FileSchema'
   const fun = 'pre save hook'
   // logD('FileSchema', fun, ``)
@@ -327,11 +325,9 @@ FileSchema.pre('save', function (next) {
       API_DATES_EDITED,
       true // If 'media_dates.updated' is not defined, it is initialized with 'media_dates.created'
     )
-
-    next()
   } catch (err) {
     logW(mod, fun, err)
-    next(err)
+    throw err
   }
 })
 
@@ -392,7 +388,7 @@ ServiceSchema.methods.toJSON = function () {
 // -------------------------------------------------------------------------------------------------
 // Hooks
 // -------------------------------------------------------------------------------------------------
-MediaSchema.pre('save', async function (next) {
+MediaSchema.pre('save', async function () {
   const fun = 'pre save hook'
 
   const media = this
@@ -402,10 +398,8 @@ MediaSchema.pre('save', async function (next) {
   } catch (err) {
     logV(mod, fun, `pre save checks KO: ${err}`)
     err.message = err.message + ` (media ${media[API_MEDIA_ID]})`
-    next(err)
+    throw err
   }
-
-  // next()
 })
 
 // -------------------------------------------------------------------------------------------------

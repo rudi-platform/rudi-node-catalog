@@ -1034,10 +1034,10 @@ MetadataSchema.pre('save', async function () {
   // next()
 })
 
-MetadataSchema.pre('insertMany', async function (next, docs) {
+MetadataSchema.pre('insertMany', async function (docs) {
   const fun = 'pre-insertMany hook'
   try {
-    docs.map(async function (doc) {
+    docs.map(function (doc) {
       delete doc[API_RESTRICTED_ACCESS]
     })
   } catch (err) {
