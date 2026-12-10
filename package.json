@@ -1,6 +1,6 @@
 {
   "name": "rudi-node-catalog",
-  "version": "2.7.8",
+  "version": "2.9.0",
   "private": false,
   "description": "API for RUDI producer node",
   "main": "./run-rudinode-catalog.js",
@@ -8,19 +8,14 @@
   "scripts": {
     "prestart": "npm install",
     "pnpm_install": "corepack enable pnpm; corepack use pnpm@latest",
-    "start": "nodemon ./run-rudinode-catalog.js",
-    "extstart": "nodemon -e js,ini --exec \"npm run rudiapp\"",
-    "rudiapp": "node run-rudinode-catalog.js",
-    "devstart": "nodemon ./run-rudinode-catalog.js --conf=./0-ini/conf_custom.ini",
-    "tracestart": "nodemon --inspect ./run-rudinode-catalog.js --conf=./0-ini/conf_custom.ini",
+    "start": "node --watch-path=./src --watch-path=./run-rudinode-catalog.js --watch-path=./rudiServer.js ./run-rudinode-catalog.js",
+    "extstart": "node --watch-path=./src --watch-path=./run-rudinode-catalog.js --watch-path=./rudiServer.js --watch-path=./0-ini ./run-rudinode-catalog.js",
+    "rudiapp": "node ./run-rudinode-catalog.js",
+    "devstart": "npm run start -- --conf=./0-ini/conf_custom.ini",
+    "tracestart": "NODE_OPTIONS=--inspect npm run start -- --conf=./0-ini/conf_custom.ini",
     "test": "node ./tests/restApiTests.js",
     "lint": "prettier -c \"src/**/*.js\"; eslint \"**/*.js\"",
     "prettify": "prettier  -w \"src/**/*.js\""
-  },
-  "nodemonConfig": {
-    "execMap": {
-      "js": "export RUDI_API_GIT_REV=\"$(git rev-parse --short HEAD)\"; node "
-    }
   },
   "keywords": [
     "api",
