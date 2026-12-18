@@ -186,7 +186,7 @@ const axiosWithRetry = async (
       const status = err.response?.status
       const shouldRetry = err.code === 'ECONNABORTED' || (status && status >= 500)
 
-      if (!shouldRetry || attempt === retries) throw err
+      if (!shouldRetry || attempt === Number(retries)) throw err
 
       logI(
         mod,

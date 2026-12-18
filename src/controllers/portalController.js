@@ -19,14 +19,21 @@ import {
   API_METAINFO_PROPERTY,
   API_ORGANIZATION_ADDRESS,
   API_ORGANIZATION_ATTACHMENT_STATUS,
+  API_ORGANIZATION_CAPTION,
   API_ORGANIZATION_COORDINATES,
   API_ORGANIZATION_ID,
   API_ORGANIZATION_NAME,
   API_ORGANIZATION_SUMMARY,
+  API_ORGANIZATION_IMAGE,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
   API_ORGANIZATION_VALIDATION_STATUS,
   API_REPORT_ID,
   API_STATUS_PROPERTY,
   API_STORAGE_STATUS,
+  DB_LOGO_PORTAL_MODIFIED_AT,
+  DB_PORTAL_MODIFIED_AT,
   DB_UPDATED_AT,
   getUpdatedDate,
   MetadataStatus,
@@ -42,9 +49,11 @@ import { logD, logE, logI, logT, logV, logW } from '../utils/logging.js'
 import {
   defaultPortalRequestOptions,
   FIELD_TOKEN,
+  getPortalAttachmentsUrl,
   getPortalAuthCredentials,
   getPortalAuthHeaders,
   getPortalMetaUrl,
+  getPortalOrganizationLogoUrl,
   getPortalOrganizationUrl,
   getUrlPortalAuthCheck,
   getUrlPortalAuthGet,
@@ -57,7 +66,7 @@ import {
   organizationAttachRequestUrl,
   postPortalMetaUrl,
 } from '../config/confPortal.js'
-import { directPost, httpDelete, httpGet, httpPost, httpPut } from '../utils/httpReq.js'
+import { directGet, directPost, httpDelete, httpGet, httpPost, httpPut } from '../utils/httpReq.js'
 
 import { isUUID } from '../definitions/schemaValidators.js'
 import { StorageStatus } from '../definitions/thesaurus/StorageStatus.js'
@@ -73,6 +82,7 @@ import Organization, {
 import { ObjectTypes } from '../definitions/models/Report.js'
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   InternalServerError,
   NotAcceptableError,
@@ -84,7 +94,7 @@ import { createErrorReport } from './reportController.js'
 
 const mod = 'portalCtrl'
 
-const { pick } = _
+const { omit, pick } = _
 
 // -------------------------------------------------------------------------------------------------
 // Portal auth header
@@ -111,28 +121,162 @@ export const getPortalAuthHeaderBearer = async (httpsAgent) => {
 // Controllers
 // -------------------------------------------------------------------------------------------------
 
+const getLocalOrganizationFromReq = async (req, fun) => {
+  const organizationId = req.params?.[PARAM_ID]
+  if (!organizationId) throw new BadRequestError(`Organization UUID is empty`, mod, fun)
+  if (!isUUID(organizationId))
+    throw new BadRequestError(`Organization UUID is invalid: ${organizationId}`, mod, fun)
+
+  const dbOrganization = await getObjectWithRudiId(OBJ_ORGANIZATIONS, organizationId)
+  if (!dbOrganization) {
+    const errMsg = `No organization found locally for id '${organizationId}'`
+    logW(mod, fun, errMsg)
+    throw new NotFoundError(errMsg)
+  }
+  return dbOrganization
+}
+
+/**
+ * Fetches fresh data from the Portal for an organization, saves it locally and returns the
+ * updated local organization.
+ */
 export const updateOrganizationFromPortal = async (req, reply) => {
-  const fun = 'getPortalOrganization'
+  const fun = 'updateOrganizationFromPortal'
   logT(mod, fun)
   if (isPortalConnectionDisabled()) return NO_PORTAL_MSG
 
   try {
-    // If Portal is not configured, no request should be made
+    const dbOrganization = await getLocalOrganizationFromReq(req, fun)
+    await refreshOrganizationFromPortal(dbOrganization)
+    await dbOrganization.save()
+    return dbOrganization
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
 
-    const portalOrganization = await getPortalOrganization(req, reply)
-    const isAttached = await isOrganizationAttached(req, reply)
+const PORTAL_LOGO_VERSION_HEADER = 'x-rudi-logo-version'
 
-    logT(mod, fun, portalOrganization)
+const LOGO_SYNC_STATUSES = [OrganizationStatus.VALIDATED, OrganizationStatus.UPDATE_REFUSED]
 
-    if (portalOrganization) {
-      const organization = await getObjectWithRudiId(OBJ_ORGANIZATIONS, req.params[PARAM_ID])
-      logT(mod, fun, portalOrganization, organization)
-      if (organization) {
-        updateOrganization(organization, portalOrganization, isAttached)
+const isOrganizationLogoToSync = (dbOrganization) => {
+  const portalModifiedAt = dbOrganization[DB_PORTAL_MODIFIED_AT]
+  const logoModifiedAt = dbOrganization[DB_LOGO_PORTAL_MODIFIED_AT]
+  return (
+    LOGO_SYNC_STATUSES.includes(dbOrganization[API_ORGANIZATION_VALIDATION_STATUS]) &&
+    !!portalModifiedAt &&
+    (!logoModifiedAt || logoModifiedAt < portalModifiedAt)
+  )
+}
 
-        organization.save()
-      }
+export const getOrganizationIdsWithLogoToSync = async (req, reply) => {
+  const fun = 'getOrganizationIdsWithLogoToSync'
+  logT(mod, fun)
+  try {
+    if (isPortalConnectionDisabled()) return []
+    const organizations = await Organization.find(
+      {
+        [API_ORGANIZATION_VALIDATION_STATUS]: { $in: LOGO_SYNC_STATUSES },
+        [DB_PORTAL_MODIFIED_AT]: { $type: 'string' },
+        $expr: {
+          $lt: [{ $ifNull: [`$${DB_LOGO_PORTAL_MODIFIED_AT}`, ''] }, `$${DB_PORTAL_MODIFIED_AT}`],
+        },
+      },
+      { [API_ORGANIZATION_ID]: 1, _id: 0 }
+    ).lean()
+    return organizations.map((organization) => organization[API_ORGANIZATION_ID])
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
+
+export const getOrganizationLogoFromPortal = async (req, reply) => {
+  const fun = 'getOrganizationLogoFromPortal'
+  logT(mod, fun)
+  try {
+    if (isPortalConnectionDisabled()) throw new BadRequestError(NO_PORTAL_MSG, mod, fun)
+
+    const dbOrganization = await getLocalOrganizationFromReq(req, fun)
+    if (!isOrganizationLogoToSync(dbOrganization)) return reply.code(304).send()
+
+    const organizationId = dbOrganization[API_ORGANIZATION_ID]
+    const answer = await directGet(getPortalOrganizationLogoUrl(organizationId), {
+      ...defaultPortalRequestOptions(),
+      headers: { 'User-Agent': USER_AGENT, Authorization: 'Bearer ' + (await getPortalToken()) },
+      responseType: 'arraybuffer',
+      maxContentLength: PORTAL_ATTACHMENT_MAX_SIZE,
+      validateStatus: (status) => status === 200 || status === 204,
+    })
+
+    const logoVersion = dbOrganization[DB_PORTAL_MODIFIED_AT]
+    if (logoVersion) reply.header(PORTAL_LOGO_VERSION_HEADER, logoVersion)
+
+    if (answer.status === 204) {
+      logI(mod, fun, `No logo on the Portal for organization '${organizationId}'`)
+      return reply.code(204).send()
     }
+
+    const fileType = `${answer.headers?.['content-type'] ?? ''}`.split(';')[0].trim()
+    if (!PORTAL_ATTACHMENT_TYPES.includes(fileType))
+      throw new InternalServerError(
+        `Unexpected logo type received from the Portal: ${fileType}`,
+        mod,
+        fun
+      )
+    const logo = Buffer.from(answer.data ?? '')
+    if (logo.length === 0)
+      throw new InternalServerError('Empty logo received from the Portal', mod, fun)
+
+    logI(mod, fun, `Logo received from the Portal for organization '${organizationId}'`)
+    const contentDisposition = answer.headers?.['content-disposition']
+    if (contentDisposition) reply.header('Content-Disposition', contentDisposition)
+    return reply.code(200).header('Content-Type', fileType).send(logo)
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
+
+export const updateOrganizationLogo = async (req, reply) => {
+  const fun = 'updateOrganizationLogo'
+  logT(mod, fun)
+  try {
+    const dbOrganization = await getLocalOrganizationFromReq(req, fun)
+
+    const imageId = req.body?.[API_ORGANIZATION_IMAGE]
+    if (imageId && !isUUID(imageId))
+      throw new BadRequestError(`Organization image UUID is invalid: ${imageId}`, mod, fun)
+    const logoVersion = req.body?.logo_version
+    if (logoVersion && typeof logoVersion !== 'string')
+      throw new BadRequestError(`Logo version should be a string`, mod, fun)
+
+    dbOrganization[API_ORGANIZATION_IMAGE] = imageId || undefined
+    dbOrganization[DB_LOGO_PORTAL_MODIFIED_AT] = logoVersion || undefined
+    await dbOrganization.save()
+    logI(mod, fun, `Logo updated for organization '${dbOrganization[API_ORGANIZATION_ID]}'`)
+    return dbOrganization
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
+
+export const refreshOrganizationFromPortal = async (dbOrganization, force = false) => {
+  const fun = 'refreshOrganizationFromPortal'
+  logT(mod, fun)
+  if (isPortalConnectionDisabled()) return dbOrganization
+
+  try {
+    const organizationId = dbOrganization?.[API_ORGANIZATION_ID]
+    if (!organizationId) throw new BadRequestError(`Organization UUID is empty`, mod, fun)
+    logI(mod, fun, `organizationId: ${organizationId}`)
+
+    const portalOrganization = await httpGet(
+      getPortalOrganizationUrl(organizationId),
+      await getPortalToken(),
+      defaultPortalRequestOptions()
+    )
+    logT(mod, fun, beautify(portalOrganization))
+    if (portalOrganization) updateOrganization(dbOrganization, portalOrganization, force)
+    return dbOrganization
   } catch (err) {
     throw RudiError.treatError(mod, fun, err)
   }
@@ -199,6 +343,148 @@ export const createPortalOrganization = async (organization) => {
   }
 }
 
+export const PORTAL_ATTACHMENT_TYPES = ['image/jpeg', 'image/png']
+export const PORTAL_ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024
+const PORTAL_ATTACHMENT_DEFAULT_NAME = 'attachment'
+
+const safeDecodeURIComponent = (str) => {
+  try {
+    return decodeURIComponent(str)
+  } catch {
+    return str
+  }
+}
+
+/**
+ * Uploads a file (e.g. an organization image) to the Portal attachments API.
+ * The Portal only accepts an attachment for the user who uploaded it: the same Portal token as
+ * the one used for the organization creation request must be used (cf. getPortalToken).
+ * @returns {{ attachment_id: string }} the UUID of the attachment on the Portal
+ */
+export const uploadPortalAttachment = async (req, reply) => {
+  const fun = 'uploadPortalAttachment'
+  logT(mod, fun)
+  try {
+    if (isPortalConnectionDisabled()) {
+      throw new BadRequestError(NO_PORTAL_MSG, mod, fun)
+    }
+
+    const fileType = `${req.headers['content-type'] ?? ''}`.split(';')[0].trim()
+    if (!PORTAL_ATTACHMENT_TYPES.includes(fileType))
+      throw new BadRequestError(
+        `File type not accepted: ${fileType} (accepted: ${PORTAL_ATTACHMENT_TYPES.join(', ')})`,
+        mod,
+        fun
+      )
+    const fileContent = req.body
+    if (!Buffer.isBuffer(fileContent) || fileContent.length === 0)
+      throw new BadRequestError('Empty file', mod, fun)
+
+    const fileName = safeDecodeURIComponent(
+      req.headers['x-file-name'] ?? PORTAL_ATTACHMENT_DEFAULT_NAME
+    )
+
+    const form = new FormData()
+    form.append('file', new Blob([fileContent], { type: fileType }), fileName)
+
+    const portalToken = await getPortalToken()
+    const answer = await directPost(getPortalAttachmentsUrl(), form, {
+      ...defaultPortalRequestOptions(),
+      headers: { 'User-Agent': USER_AGENT, Authorization: 'Bearer ' + portalToken },
+    })
+
+    const attachmentId =
+      typeof answer?.data === 'string' ? answer.data.replaceAll('"', '').trim() : ''
+    if (!isUUID(attachmentId))
+      throw new InternalServerError(
+        `Unexpected answer from the Portal attachments API: ${beautify(answer?.data)}`,
+        mod,
+        fun
+      )
+    logI(mod, fun, `Attachment uploaded on the Portal: ${attachmentId} (${fileName})`)
+    return { attachment_id: attachmentId }
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
+
+// Fields of an update request that are also stored locally
+const ORGANIZATION_EDITABLE_FIELDS = [
+  API_ORGANIZATION_NAME,
+  API_ORGANIZATION_CAPTION,
+  API_ORGANIZATION_SUMMARY,
+  API_ORGANIZATION_ADDRESS,
+  API_ORGANIZATION_COORDINATES,
+  API_ORGANIZATION_IMAGE,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
+]
+
+export const requestOrganizationUpdate = async (organizationData) => {
+  const fun = 'requestOrganizationUpdate'
+  logT(mod, fun)
+  if (isPortalConnectionDisabled()) return NO_PORTAL_MSG
+
+  try {
+    const organizationId = organizationData?.[API_ORGANIZATION_ID]
+    if (!organizationId) {
+      throw new BadRequestError(`Organization UUID is empty`, mod, fun)
+    } else if (!isUUID(organizationId)) {
+      throw new BadRequestError(`Organization UUID is invalid: ${organizationId}`, mod, fun)
+    }
+    logI(mod, fun, `organizationId: ${organizationId}`)
+
+    const dbOrganization = await getObjectWithRudiId(OBJ_ORGANIZATIONS, organizationId)
+    if (!dbOrganization) {
+      const errMsg = `No organization found locally for id '${organizationId}'`
+      logW(mod, fun, errMsg)
+      throw new NotFoundError(errMsg)
+    }
+
+    const organizationValidationStatus = dbOrganization[API_ORGANIZATION_VALIDATION_STATUS]
+    const organizationAttachmentStatus = dbOrganization[API_ORGANIZATION_ATTACHMENT_STATUS]
+    if (
+      organizationValidationStatus !== OrganizationStatus.VALIDATED &&
+      organizationValidationStatus !== OrganizationStatus.UPDATE_REFUSED
+    ) {
+      const errMsg = `Organization '${organizationId}' cannot be updated in its current state: ${organizationValidationStatus}`
+      logW(mod, fun, errMsg)
+      throw new ConflictError(errMsg, mod, fun)
+    }
+    if (organizationAttachmentStatus !== LinkedProducerStatus.VALIDATED) {
+      const errMsg = `Organization '${organizationId}' is not linked to this node, current state: ${organizationAttachmentStatus}`
+      logW(mod, fun, errMsg)
+      throw new ForbiddenError(errMsg, mod, fun)
+    }
+
+    // The organization_update_message (message for the RUDI teams) is only sent to the Portal
+    const portalPayload = omit(organizationData, [
+      API_ORGANIZATION_VALIDATION_STATUS,
+      API_ORGANIZATION_ATTACHMENT_STATUS,
+    ])
+    // Without a new image, the current one is kept
+    const newImage = organizationData[API_ORGANIZATION_IMAGE]
+    const hasNewImage = !!newImage && newImage !== dbOrganization[API_ORGANIZATION_IMAGE]
+    if (!hasNewImage) delete portalPayload[API_ORGANIZATION_IMAGE]
+
+    await httpPut(getPortalOrganizationUrl(), portalPayload, await getPortalToken(), {
+      ...defaultPortalRequestOptions(),
+      retries: 0,
+    })
+
+    for (const field of ORGANIZATION_EDITABLE_FIELDS) {
+      if (field === API_ORGANIZATION_IMAGE && !hasNewImage) continue
+      dbOrganization[field] = portalPayload[field]
+    }
+    dbOrganization[API_ORGANIZATION_VALIDATION_STATUS] = OrganizationStatus.UPDATE_IN_PROGRESS
+    await dbOrganization.save()
+    return dbOrganization
+  } catch (err) {
+    throw RudiError.treatError(mod, fun, err)
+  }
+}
+
 export const isOrganizationAttached = async (req, reply) => {
   const fun = 'isOrganizationAttached'
   logT(mod, fun)
@@ -239,7 +525,7 @@ const ensureOrganizationFromPortalData = async (organizationId, portalOrgData) =
       // Organization exists: update statuses
       logI(mod, fun, `Organization exists locally. Updating status for ID: ${organizationId}`)
       localOrganization[API_ORGANIZATION_VALIDATION_STATUS] = OrganizationStatus.VALIDATED
-      localOrganization[API_ORGANIZATION_ATTACHMENT_STATUS] = LinkedProducerStatus.IN_PROGRESS
+      localOrganization[API_ORGANIZATION_ATTACHMENT_STATUS] = LinkedProducerStatus.DRAFT
       await localOrganization.save()
       logI(mod, fun, `Organization status updated: ${organizationId}`)
       return localOrganization
@@ -252,7 +538,7 @@ const ensureOrganizationFromPortalData = async (organizationId, portalOrgData) =
       [API_ORGANIZATION_ID]: organizationId,
       [API_ORGANIZATION_NAME]: portalOrgData.organization_name,
       [API_ORGANIZATION_VALIDATION_STATUS]: OrganizationStatus.VALIDATED,
-      [API_ORGANIZATION_ATTACHMENT_STATUS]: LinkedProducerStatus.IN_PROGRESS,
+      [API_ORGANIZATION_ATTACHMENT_STATUS]: LinkedProducerStatus.DRAFT,
     }
 
     // Add optional fields when present
@@ -264,6 +550,15 @@ const ensureOrganizationFromPortalData = async (organizationId, portalOrgData) =
     }
     if (portalOrgData.organization_coordinates) {
       organizationData[API_ORGANIZATION_COORDINATES] = portalOrgData.organization_coordinates
+    }
+    if (portalOrgData.organization_url) {
+      organizationData[API_ORGANIZATION_URL] = portalOrgData.organization_url
+    }
+    if (portalOrgData.organization_email) {
+      organizationData[API_ORGANIZATION_EMAIL] = portalOrgData.organization_email
+    }
+    if (portalOrgData.organization_phone) {
+      organizationData[API_ORGANIZATION_PHONE] = portalOrgData.organization_phone
     }
 
     const newOrganization = new Organization(organizationData)
@@ -331,7 +626,11 @@ export const detachOrganization = async (req, reply) => {
         await getPortalToken()
       )
       // Refresh the local organization status from portal after successful detach
-      await updateOrganizationFromPortal(req, reply)
+      try {
+        await updateOrganizationFromPortal(req, reply)
+      } catch (refreshErr) {
+        logW(mod, fun, `Organization refresh after detach failed: ${refreshErr?.message}`)
+      }
       return result
     } catch (err) {
       // 409 means a task is already pending — propagate as-is so the front can display a warning
@@ -1033,24 +1332,35 @@ export const exposedCheckPortalToken = async (req, reply) => {
   }
 }
 
-function updateOrganization(organization, portalOrganization, isAttached) {
-  organization.organization_status = portalOrganization.organization_status
-  organization.linked_producer_status =
-    portalOrganization.linked_producer_status ?? organization.linked_producer_status
+// Fields of the local organization refreshed with Portal data
+const ORGANIZATION_PORTAL_REFRESHED_FIELDS = [
+  API_ORGANIZATION_NAME,
+  API_ORGANIZATION_CAPTION,
+  API_ORGANIZATION_SUMMARY,
+  API_ORGANIZATION_ADDRESS,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
+]
 
-  if (
-    Date.parse(organization.updatedAt) <
-    Date.parse(portalOrganization?.organization_dates?.modified)
-  ) {
-    organization.organization_name = portalOrganization.organization_name
+function updateOrganization(organization, portalOrganization, force = false) {
+  organization[API_ORGANIZATION_VALIDATION_STATUS] =
+    portalOrganization[API_ORGANIZATION_VALIDATION_STATUS] ??
+    organization[API_ORGANIZATION_VALIDATION_STATUS]
+  organization[API_ORGANIZATION_ATTACHMENT_STATUS] =
+    portalOrganization[API_ORGANIZATION_ATTACHMENT_STATUS] ??
+    organization[API_ORGANIZATION_ATTACHMENT_STATUS]
 
-    organization.updatedAt = portalOrganization.organization_dates.modified
+  const portalModified = portalOrganization?.organization_dates?.modified
+  if (portalModified) organization[DB_PORTAL_MODIFIED_AT] = `${portalModified}`
 
-    if (portalOrganization.organization_summary) {
-      organization.organization_summary = portalOrganization.organization_summary
-    }
-    if (portalOrganization.organization_address) {
-      organization.organization_address = portalOrganization.organization_address
+  const localUpdateDate = Date.parse(organization[DB_UPDATED_AT])
+  const portalUpdateDate = Date.parse(portalModified)
+  if (force || localUpdateDate < portalUpdateDate) {
+    for (const field of ORGANIZATION_PORTAL_REFRESHED_FIELDS) {
+      // A field absent from the Portal answer is left untouched, a null one is removed
+      if (portalOrganization[field] !== undefined)
+        organization[field] = portalOrganization[field] ?? undefined
     }
   }
 

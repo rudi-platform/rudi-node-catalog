@@ -12,7 +12,7 @@ const mod = 'genCtrl'
 import { v4 as UUIDv4 } from 'uuid'
 
 import _ from 'lodash'
-const { pick } = _
+const { omit, pick } = _
 
 // -------------------------------------------------------------------------------------------------
 // Constants
@@ -124,12 +124,20 @@ import {
   API_COLLECTION_TAG,
   API_CONFIDENTIALITY,
   API_METADATA_ID,
+  API_ORGANIZATION_IMAGE,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
   API_RESTRICTED_ACCESS,
 } from '../db/dbFields.js'
 import Contact from '../definitions/models/Contact.js'
 import { Media } from '../definitions/models/Media.js'
 import Organization, { OrganizationStatus } from '../definitions/models/Organization.js'
-import { createPortalOrganization, deletePortalMetadata } from './portalController.js'
+import {
+  createPortalOrganization,
+  deletePortalMetadata,
+  requestOrganizationUpdate,
+} from './portalController.js'
 
 // -------------------------------------------------------------------------------------------------
 // Specific object type helper functions
@@ -151,6 +159,13 @@ function checkIsUrlObject(objectType) {
   if (URL_OBJECTS.indexOf(objectType) === -1)
     throw new NotFoundError(objectTypeNotFound(objectType))
 }
+
+const ORGANIZATION_PORTAL_FIELDS = [
+  API_ORGANIZATION_IMAGE,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
+]
 
 async function newObject(objectType, objectData) {
   const fun = 'newObject'
@@ -191,7 +206,9 @@ async function newObject(objectType, objectData) {
 async function newRudiObject(Model, objectData) {
   const fun = 'newRudiObject'
   try {
-    const dbObject = new Model(objectData)
+    // Les champs (image, url, email, phone) de l'organisation sont ignorés si aucun portail n'est lié
+    const data = (Model == Organization && isPortalConnectionDisabled()) ? omit(objectData, ORGANIZATION_PORTAL_FIELDS) : objectData
+    const dbObject = new Model(data)
 
     // On envoie la demande de création de l'organisation au portail si celui-ci est lié
     if (Model == Organization && !isPortalConnectionDisabled()) {
@@ -676,10 +693,8 @@ async function upsertSingleObject(inputObject, objectType, objectStandard, objec
 
   let rudiObject
   try {
-    // Désactive la modification des objets de type Organisation
-    // En attend le workflow de modification d'une organization côté Portail RUDI-5672
     if (!isPortalConnectionDisabled() && OBJ_ORGANIZATIONS === objectType) {
-      throw new NotImplementedError('Update of Organizations is temporarily deactivated')
+      return await requestOrganizationUpdate(inputObject)
     } else {
       if (objectFormat === DEFAULT_OBJECT_FORMAT && objectStandard === DEFAULT_OBJECT_STANDARD) {
         rudiObject = inputObject

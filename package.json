@@ -1,12 +1,12 @@
 {
   "name": "rudi-node-catalog",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "private": false,
   "description": "API for RUDI producer node",
   "main": "./run-rudinode-catalog.js",
   "type": "module",
   "scripts": {
-    "prestart": "npm install",
+    "prestart": "npm ci",
     "pnpm_install": "corepack enable pnpm; corepack use pnpm@latest",
     "start": "node --watch-path=./src --watch-path=./run-rudinode-catalog.js --watch-path=./rudiServer.js ./run-rudinode-catalog.js",
     "extstart": "node --watch-path=./src --watch-path=./run-rudinode-catalog.js --watch-path=./rudiServer.js --watch-path=./0-ini ./run-rudinode-catalog.js",

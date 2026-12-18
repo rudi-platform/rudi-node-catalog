@@ -150,12 +150,17 @@ import {
   detachOrganization,
   exposedCheckPortalToken,
   exposedGetPortalToken,
+  getOrganizationIdsWithLogoToSync,
+  getOrganizationLogoFromPortal,
   getPortalMetadata,
   linkedProducerHasTask,
+  PORTAL_ATTACHMENT_MAX_SIZE,
   searchOrganizationsInPortal,
   sendAllMetadataToPortal,
   sendMetadata,
   updateOrganizationFromPortal,
+  updateOrganizationLogo,
+  uploadPortalAttachment,
 } from '../controllers/portalController.js'
 import { getSinglePubKey } from '../controllers/publicKeyController.js'
 import {
@@ -980,7 +985,29 @@ export const devRoutes = [
     method: 'GET',
     url: getPrivatePath(URL_SUFFIX_PORTAL, OBJ_ORGANIZATIONS, `:${PARAM_ID}`),
     handler: updateOrganizationFromPortal,
-    config: { [ROUTE_NAME]: 'get_portal_organization' },
+    config: { [ROUTE_NAME]: 'update_portal_organization ' },
+  },
+  {
+    description:
+      'Get the UUIDs of the organizations whose logo should be synchronized with the Portal',
+    method: 'GET',
+    url: getPrivatePath(URL_SUFFIX_PORTAL, OBJ_ORGANIZATIONS, 'logos'),
+    handler: getOrganizationIdsWithLogoToSync,
+    config: { [ROUTE_NAME]: 'get_portal_organizations_logos_to_sync' },
+  },
+  {
+    description: 'Get the organization logo from the Portal, if it changed since the last sync',
+    method: 'GET',
+    url: getPrivatePath(URL_SUFFIX_PORTAL, OBJ_ORGANIZATIONS, `:${PARAM_ID}`, 'logo'),
+    handler: getOrganizationLogoFromPortal,
+    config: { [ROUTE_NAME]: 'get_portal_organization_logo' },
+  },
+  {
+    description: 'Set the local logo of an organization, synchronized with the Portal',
+    method: 'PUT',
+    url: getPrivatePath(URL_SUFFIX_PORTAL, OBJ_ORGANIZATIONS, `:${PARAM_ID}`, 'logo'),
+    handler: updateOrganizationLogo,
+    config: { [ROUTE_NAME]: 'put_portal_organization_logo' },
   },
   {
     description: 'Search organizations in the Portal',
@@ -1009,6 +1036,14 @@ export const devRoutes = [
     url: getPrivatePath(URL_SUFFIX_PORTAL, OBJ_ORGANIZATIONS, `:${PARAM_ID}`, 'has_task'),
     handler: linkedProducerHasTask,
     config: { [ROUTE_NAME]: 'post_portal_has_task_organization' },
+  },
+  {
+    description: 'Upload an attachment (organization image) on the Portal, returns its UUID',
+    method: 'POST',
+    url: getPrivatePath(URL_SUFFIX_PORTAL, 'attachments'),
+    bodyLimit: PORTAL_ATTACHMENT_MAX_SIZE,
+    handler: uploadPortalAttachment,
+    config: { [ROUTE_NAME]: 'post_portal_attachment' },
   },
   // -----------------------------------------------------------------------------------------------
   //  Monitoring/control checks on metadata/data

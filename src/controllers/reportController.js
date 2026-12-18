@@ -105,7 +105,7 @@ import { objectAlreadyExists, parametersMismatch } from '../utils/msg.js'
 import { IntegrationStatus, Report, ReportMethods } from '../definitions/models/Report.js'
 
 import { setFlagIntegrationKO } from './metadataController.js'
-import { removeMetadataFromWaitingList } from './portalController.js'
+import { refreshOrganizationFromPortal, removeMetadataFromWaitingList } from './portalController.js'
 
 // -------------------------------------------------------------------------------------------------
 // Conformity functions
@@ -278,7 +278,8 @@ export const addOrEditSingleReport = async (objectType, req, reply) => {
       if (objectType === OBJ_METADATA) {
         await treatMetadataReport(dbObject, urlObjectId, reportBody)
       } else if (objectType === OBJ_ORGANIZATIONS) {
-        await treatOrgnizationsReports(dbObject, reportBody)
+        const dbOrganization = await refreshOrganizationBeforeReport(dbObject)
+        await treatOrgnizationsReports(dbOrganization, reportBody)
       }
     }
 
@@ -562,6 +563,29 @@ const treatMetadataReport = async (dbObject, urlObjectId, reportBody) => {
   }
 }
 
+/**
+ * Refreshes the organization with fresh Portal data when a report is received.
+ * A report means the Portal treatment is over: Portal data are the reference and are applied
+ * without date comparison (e.g. a refused update must restore the Portal values locally).
+ * A Portal failure (or invalid Portal data) must not prevent the report from being treated: the
+ * organization is then reloaded from the database.
+ * @returns the organization the report should be applied on
+ */
+const refreshOrganizationBeforeReport = async (dbObject) => {
+  const fun = 'refreshOrganizationBeforeReport'
+  let dbOrganization
+  try {
+    await refreshOrganizationFromPortal(dbObject, true)
+    await dbObject.validate()
+    dbOrganization = dbObject
+  } catch (err) {
+    logW(mod, fun, `Organization refresh from Portal failed: ${err?.message}`)
+    dbOrganization =
+      (await getObjectWithRudiId(OBJ_ORGANIZATIONS, dbObject[API_ORGANIZATION_ID])) ?? dbObject
+  }
+  return dbOrganization
+}
+
 export const treatOrgnizationsReports = async (dbObject, reportBody) => {
   const fun = 'treatOrgnizationsReports'
   logT(mod, fun)
@@ -574,6 +598,12 @@ export const treatOrgnizationsReports = async (dbObject, reportBody) => {
           : OrganizationStatus.CANCELLED
       if (reportBody[API_REPORT_STATUS] === IntegrationStatus.OK)
         await setPublishedFlag(dbObject, dbObject[API_ORGANIZATION_ID])
+      break
+    case ReportMethods.PUT:
+      dbObject[API_ORGANIZATION_VALIDATION_STATUS] =
+        reportBody[API_REPORT_STATUS] === IntegrationStatus.OK
+          ? OrganizationStatus.VALIDATED
+          : OrganizationStatus.UPDATE_REFUSED
       break
     case ReportMethods.ATTACH:
       dbObject[API_ORGANIZATION_ATTACHMENT_STATUS] =

@@ -13,8 +13,18 @@ export const DB_V = '__v'
 export const DB_CREATED_AT = 'createdAt'
 export const DB_UPDATED_AT = 'updatedAt'
 export const DB_PUBLISHED_AT = 'publishedAt'
+export const DB_PORTAL_MODIFIED_AT = 'portalModifiedAt'
+export const DB_LOGO_PORTAL_MODIFIED_AT = 'logoPortalModifiedAt'
 
-export const FIELDS_TO_SKIP = [DB_ID, DB_V, DB_CREATED_AT, DB_UPDATED_AT, DB_PUBLISHED_AT]
+export const FIELDS_TO_SKIP = [
+  DB_ID,
+  DB_V,
+  DB_CREATED_AT,
+  DB_UPDATED_AT,
+  DB_PUBLISHED_AT,
+  DB_PORTAL_MODIFIED_AT,
+  DB_LOGO_PORTAL_MODIFIED_AT,
+]
 
 // -------------------------------------------------------------------------------------------------
 // ID properties
@@ -174,6 +184,10 @@ export const API_ORGANIZATION_ADDRESS = 'organization_address'
 export const API_ORGANIZATION_COORDINATES = 'organization_coordinates'
 export const API_ORGANIZATION_CAPTION = 'organization_caption'
 export const API_ORGANIZATION_SUMMARY = 'organization_summary'
+export const API_ORGANIZATION_IMAGE = 'organization_image'
+export const API_ORGANIZATION_URL = 'organization_url'
+export const API_ORGANIZATION_EMAIL = 'organization_email'
+export const API_ORGANIZATION_PHONE = 'organization_phone'
 export const API_ORGANIZATION_VALIDATION_STATUS = 'organization_status'
 export const API_ORGANIZATION_ATTACHMENT_STATUS = 'linked_producer_status'
 

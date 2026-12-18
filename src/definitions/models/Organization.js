@@ -19,7 +19,13 @@ import {
   API_ORGANIZATION_ID,
   API_ORGANIZATION_NAME,
   API_ORGANIZATION_SUMMARY,
+  API_ORGANIZATION_IMAGE,
+  API_ORGANIZATION_URL,
+  API_ORGANIZATION_EMAIL,
+  API_ORGANIZATION_PHONE,
   API_ORGANIZATION_VALIDATION_STATUS,
+  DB_LOGO_PORTAL_MODIFIED_AT,
+  DB_PORTAL_MODIFIED_AT,
   DB_PUBLISHED_AT,
   FIELDS_TO_SKIP,
 } from '../../db/dbFields.js'
@@ -31,6 +37,7 @@ import { makeSearchable } from '../../db/dbActions.js'
 import { RudiError } from '../../utils/errors.js'
 import { GpsCoordinatesSchema } from '../schemas/GpsCoordinates.js'
 import { UuidV4Schema } from '../schemas/Identifiers.js'
+import { VALID_EMAIL, VALID_PHONE, VALID_URI, VALID_UUID } from '../schemaValidators.js'
 
 export const OrganizationStatus = {
   DRAFT: 'DRAFT',
@@ -39,6 +46,8 @@ export const OrganizationStatus = {
   VALIDATED: 'VALIDATED',
   DISENGAGED: 'DISENGAGED',
   ARCHIVE_IN_PROGRESS: 'ARCHIVE_IN_PROGRESS',
+  UPDATE_IN_PROGRESS: 'UPDATE_IN_PROGRESS',
+  UPDATE_REFUSED: 'UPDATE_REFUSED',
 }
 export const LinkedProducerStatus = {
   DRAFT: 'DRAFT',
@@ -75,6 +84,18 @@ const OrganizationSchema = new mongoose.Schema(
     /** Updated offical postal address of the organization */
     [API_ORGANIZATION_ADDRESS]: String,
 
+    /** UUID of the organization image */
+    [API_ORGANIZATION_IMAGE]: { type: String, trim: true, match: VALID_UUID },
+
+    /** Access URL of the organization */
+    [API_ORGANIZATION_URL]: { type: String, trim: true, match: VALID_URI },
+
+    /** Email address of the organization */
+    [API_ORGANIZATION_EMAIL]: { type: String, trim: true, lowercase: true, match: VALID_EMAIL },
+
+    /** Phone number of the organization */
+    [API_ORGANIZATION_PHONE]: { type: String, trim: true, match: VALID_PHONE },
+
     /** 2D GPS coordinates of the organization (EPSG:4326/WGS 84) */
     [API_ORGANIZATION_COORDINATES]: GpsCoordinatesSchema,
 
@@ -95,6 +116,10 @@ const OrganizationSchema = new mongoose.Schema(
 
     /** Time when this organization was succesfully published on RUDI portal */
     [DB_PUBLISHED_AT]: Date,
+
+    [DB_PORTAL_MODIFIED_AT]: String,
+
+    [DB_LOGO_PORTAL_MODIFIED_AT]: String,
   },
   {
     id: false,
